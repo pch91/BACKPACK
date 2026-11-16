@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModMetadata xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <Name>BACKPACK</Name>
+  <ModID>net.pch91.stationeers.backpack</ModID>
+  <Author>pch91</Author>
+  <Version>0.1.0</Version>
+  <Description>Ends the infinite inventory exploit: backpacks, belts, uniforms and boxes can no longer be stored inside other storage. Every backpack and jetpack reserves one slot for a belt, so you can still carry one belt on your body and one inside your pack.</Description>
+  <ChangeLog>v0.1.0: English messages, fixed log levels, safer patches, StationeersLaunchPad packaging.</ChangeLog>
+  <WorkshopHandle>0</WorkshopHandle>
+  <Tags>
+    <Tag>Gameplay</Tag>
+  </Tags>
+</ModMetadata>

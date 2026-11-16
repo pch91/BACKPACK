@@ -1,192 +1,359 @@
-﻿using Assets.Scripts;
+using Assets.Scripts;
 using Assets.Scripts.Localization2;
 using Assets.Scripts.Objects;
+using Assets.Scripts.Objects.Clothing;
 using Assets.Scripts.Objects.Items;
 using HarmonyLib;
 using Objects.Items;
-using System.Linq;
+using System;
 using UnityEngine;
 
 namespace BACKPACK.patch
 {
+    /// <summary>
+    /// Rules:
+    ///  1. Storage cannot be placed inside other storage (no infinite inventory):
+    ///       - "hard" storage (backpacks, belts, uniforms) never goes inside storage;
+    ///       - boxes and crates may go inside storage only when empty;
+    ///       - other items with free-form slots (suits, body armor, composter, portal...)
+    ///         may go inside storage unless they currently hold storage-like contents.
+    ///  2. Backpacks and jetpacks get one slot reserved for a belt, so the player can carry
+    ///     one belt on the body and one inside the pack. Mining backpacks (Ore-only slots)
+    ///     do not get one.
+    /// Data behind these rules: docs/audit/game-storage-audit.md
+    /// </summary>
     [HarmonyPatch]
     class BackpackPatch
     {
+        static readonly Assets.Scripts.Localization2.GameString eMsgStorageNotSupported =
+            Assets.Scripts.Localization2.GameString.Create(new string[]
+            {
+                "sogsstoragensupport",
+                "Storage cannot be placed inside other storage"
+            });
 
-        static Assets.Scripts.Localization2.GameString eMsgSogsStorageNSupport = Assets.Scripts.Localization2.GameString.Create(new string[]
-                                                    {
-                                                        "sogsstoragensupport",
-                                                        "It storage does not support this item"
-                                                    });
+        static readonly Assets.Scripts.Localization2.GameString eMsgEmptyFirst =
+            Assets.Scripts.Localization2.GameString.Create(new string[]
+            {
+                "sogsstorageemptyfirst",
+                "Empty it first: storage with contents cannot be placed inside other storage"
+            });
 
+        // ------------------------------------------------------------------------------------
+        // Starting gear / spawn data: send belts to the reserved belt slot
+        // ------------------------------------------------------------------------------------
         [HarmonyPatch(typeof(DynamicSpawnData), "GetSlotIn")]
         [HarmonyPostfix]
-        private static void Spawnpatchnew(ref DynamicSpawnData __instance, Assets.Scripts.Objects.Thing parent, ref Slot __result)
+        private static void SpawnSlotPatch(ref DynamicSpawnData __instance, Thing parent, ref Slot __result)
         {
-
-
-            if ((parent is Backpack || parent is Jetpack) && StaticAttributes.beltPosition == 0)
+            try
             {
-                SOGS.log("BackpackPatch :: Spawnpatchnew --> " + __instance.SlotId + " parent SlotId " + __instance.SlotId + " "+ __instance.SlotIndex, SOGS.Logs.DEBUG);
+                if (!(parent is Backpack || parent is Jetpack) || StaticAttributes.BeltPosition != 0)
+                {
+                    return;
+                }
 
-                if (__instance.SlotIndex == parent.Slots.Count - 1 )
+                int lastIndex = parent.Slots.Count - 1;
+                if (lastIndex < 0)
+                {
+                    return;
+                }
+
+                if (BackpackPlugin.IsDebug)
+                {
+                    BackpackPlugin.Log("GetSlotIn: parent=" + parent.PrefabName
+                        + " prefab=" + __instance.PrefabId
+                        + " slotIndex=" + __instance.SlotIndex
+                        + " slotClass=" + __instance.SlotClass, BackpackPlugin.Logs.DEBUG);
+                }
+
+                // Spawn data that targets the last slot: take the last free slot that accepts its class.
+                if (__instance.SlotIndex == lastIndex)
                 {
                     for (int i = 0; i < parent.Slots.Count; i++)
                     {
-                        SOGS.log("BackpackPatch :: Spawnpatchnew --> " + __instance.SlotId + " Slots  Type" + parent.Slots[i].Type, SOGS.Logs.DEBUG);
-                        SOGS.log("BackpackPatch :: Spawnpatchnew --> " + __instance.SlotId + " SourcePrefab  Type" + __instance.SlotClass, SOGS.Logs.DEBUG);
-
-                        if (parent.Slots[i].Get() == null && (parent.Slots[i].Type == __instance.SlotClass || parent.Slots[i].Type == Slot.Class.None))
+                        Slot candidate = parent.Slots[i];
+                        if (candidate.Get() == null
+                            && (candidate.Type == __instance.SlotClass || candidate.Type == Slot.Class.None))
                         {
                             __result = parent.GetSlot(i);
-                            SOGS.log("BackpackPatch :: Spawnpatchnew --> " + __instance.SlotId + " i " + i, SOGS.Logs.DEBUG);
                         }
                     }
-
                 }
 
-                SOGS.log("BackpackPatch :: Spawnpatchnew --> " + __instance.SlotId + " parent " + parent.PrefabName, SOGS.Logs.DEBUG);
-                SOGS.log("BackpackPatch :: Spawnpatchnew --> " + __instance.SlotId + " parent if " + parent.GetType(), SOGS.Logs.DEBUG);
-                SOGS.log("BackpackPatch :: Spawnpatchnew --> " + __instance.SlotId + " PrefabName " + __instance.PrefabId, SOGS.Logs.DEBUG);
-                SOGS.log("BackpackPatch :: Spawnpatchnew --> " + __instance.SlotId + " Name " + __instance.Name, SOGS.Logs.DEBUG);
-                SOGS.log("BackpackPatch :: Spawnpatchnew --> " + __instance.SlotId + " DynamicThings " + __instance.DynamicThings.ToString(), SOGS.Logs.DEBUG);
-                SOGS.log("BackpackPatch :: Spawnpatchnew --> " + __instance.SlotId + " Items " + __instance.Items.ToString(), SOGS.Logs.DEBUG);
-                SOGS.log("BackpackPatch :: Spawnpatchnew --> " + __instance.SlotId + " Slots  Type " + __instance.SlotClass, SOGS.Logs.DEBUG);
-
+                // Prefer a free slot of the right class (this is where belts find the reserved slot).
                 if (__instance.SlotClass != Slot.Class.None)
                 {
-
                     Slot slot = parent.GetNextFreeSlot(__instance.SlotClass);
-
                     if (slot != null)
                     {
-                        SOGS.log("BackpackPatch :: Spawnpatchnew --> " + __instance.SlotId + " Slots " + slot.StringHash, SOGS.Logs.DEBUG);
                         __result = slot;
                         return;
                     }
-
                 }
                 else
                 {
-                    try
+                    DynamicThing prefab = Prefab.Find(__instance.PrefabId) as DynamicThing;
+                    if (prefab != null)
                     {
-                        Thing t = Prefab.Find(__instance.PrefabId);
-                        SOGS.log("BackpackPatch :: Spawnpatchnew --> " + __instance.SlotId + " Slots type d " + ((DynamicThing)t).SlotType, SOGS.Logs.DEBUG);
-
-                        if (t is DynamicThing)
+                        Slot slot = parent.GetNextFreeSlot(prefab.SlotType);
+                        if (slot != null)
                         {
-                            Slot slot = parent.GetNextFreeSlot(((DynamicThing)t).SlotType);
-                            if (slot != null)
-                            {
-                                __result = slot;
-                                return;
-                            }
+                            __result = slot;
+                            return;
                         }
                     }
-                    catch (System.Exception e)
-                    {
-                        SOGS.log("BackpackPatch :: Spawnpatchnew --> " + __instance.SlotId + " erro tratado " + e, SOGS.Logs.DEBUG);
-                    }
                 }
 
-
-                SOGS.log("BackpackPatch :: Spawnpatchnew --> " + __instance.SlotId + " SlotType " + Slot.Class.Belt, SOGS.Logs.DEBUG);
-
-                if (__instance.SlotClass == Slot.Class.Belt && __instance.SlotIndex != parent.Slots.Count - 1)
+                // No free belt slot found: fall back to the last slot.
+                if (__instance.SlotClass == Slot.Class.Belt && __instance.SlotIndex != lastIndex)
                 {
-                    __result = parent.GetSlot(parent.Slots.Count - 1);
-                    SOGS.log("BackpackPatch :: Spawnpatchnew --> " + __instance.SlotId, SOGS.Logs.DEBUG);
-
+                    __result = parent.GetSlot(lastIndex);
                 }
+            }
+            catch (Exception e)
+            {
+                BackpackPlugin.Log("SpawnSlotPatch failed: " + e, BackpackPlugin.Logs.ERROR);
             }
         }
 
+        // ------------------------------------------------------------------------------------
+        // No storage inside storage
+        // ------------------------------------------------------------------------------------
+        private enum Verdict
+        {
+            Allow,
+            Block,
+            BlockEmptyFirst,
+        }
 
-        [HarmonyPatch(typeof(Assets.Scripts.Objects.Thing), "CanEnter")]
+        [HarmonyPatch(typeof(Thing), "CanEnter")]
         [HarmonyPostfix]
-        private static void CanEnterpatch(Assets.Scripts.Objects.Thing __instance, Slot destinationSlot, ref CanEnterResult __result)
+        private static void CanEnterPatch(Thing __instance, Slot destinationSlot, ref CanEnterResult __result)
         {
-
-            if (destinationSlot.Parent is DynamicThing && __instance is DynamicThing)
+            try
             {
-
-                SOGS.log("BackpackPatch :: CanEnterpatch --> " + __instance.ReferenceId + " destinationSlot " + destinationSlot.Parent.CustomName, SOGS.Logs.DEBUG);
-                SOGS.log("BackpackPatch :: CanEnterpatch --> " + __instance.ReferenceId + " destinationSlot type " + destinationSlot.Parent.GetType().Name, SOGS.Logs.DEBUG);
-                SOGS.log("BackpackPatch :: CanEnterpatch --> " + __instance.ReferenceId + " thing type " + __instance.GetType().Name, SOGS.Logs.DEBUG);
-                SOGS.log("BackpackPatch :: CanEnterpatch --> " + __instance.ReferenceId + " thing is Backpack " + (__instance is Backpack || __instance is Backpack), SOGS.Logs.DEBUG);
-                SOGS.log("BackpackPatch :: CanEnterpatch --> " + __instance.ReferenceId + " destinationSlot.Parent is Backpack " + (destinationSlot.Parent is Backpack || destinationSlot.Parent is Jetpack), SOGS.Logs.DEBUG);
-                SOGS.log("BackpackPatch :: CanEnterpatch --> " + __instance.ReferenceId + " destinationSlot.Parent SlotType " + (destinationSlot.Parent is DynamicThing ? (destinationSlot.Parent as DynamicThing).SlotType : "not is DynamicThing"), SOGS.Logs.DEBUG);
-
-
-                Slot.Class destinationslottype = (destinationSlot.Parent as DynamicThing).SlotType;
-                Slot.Class instanceslottype = (__instance as DynamicThing).SlotType;
-
-                if (
-                    (
-                        instanceslottype == Slot.Class.Back
-                        &&
-                        (
-                            destinationslottype == Slot.Class.Back
-                            || destinationslottype == Slot.Class.Belt
-                            || destinationslottype == Slot.Class.Uniform
-                            || destinationSlot.Parent is CardboardBox
-                        )
-                    )
-                    ||
-                    (
-                        instanceslottype == Slot.Class.Belt
-                        &&
-                        (
-                            destinationslottype == Slot.Class.Belt
-                            || destinationslottype == Slot.Class.Uniform
-                            || (destinationslottype == Slot.Class.Back && destinationSlot.Type == Slot.Class.None)
-                        )
-                    )
-                    ||
-                    (
-                        instanceslottype == Slot.Class.Uniform
-                        &&
-                        destinationslottype == Slot.Class.Uniform
-                    )
-                    || 
-                    (
-                        __instance is CardboardBox
-                        && (
-                            destinationslottype == Slot.Class.Back
-                            || destinationslottype == Slot.Class.Belt
-                            || destinationslottype == Slot.Class.Uniform
-                            || destinationSlot.Parent is CardboardBox
-                        ) && !(__instance is InsulatedCanisterPackage)
-                    )
-                )
+                if (destinationSlot == null)
                 {
-                    __result = CanEnterResult.Fail(eMsgSogsStorageNSupport);
+                    return;
+                }
+
+                Verdict verdict = Evaluate(__instance, destinationSlot);
+                if (verdict == Verdict.Allow)
+                {
+                    return;
+                }
+
+                if (BackpackPlugin.IsDebug)
+                {
+                    BackpackPlugin.Log("CanEnter: " + verdict + " " + __instance.GetType().Name
+                        + " (" + __instance.PrefabName + ") into "
+                        + destinationSlot.Parent.GetType().Name + " slot " + destinationSlot.Type, BackpackPlugin.Logs.DEBUG);
+                }
+
+                __result = CanEnterResult.Fail(verdict == Verdict.BlockEmptyFirst
+                    ? eMsgEmptyFirst
+                    : eMsgStorageNotSupported);
+            }
+            catch (Exception e)
+            {
+                // Never break the inventory because of this mod: on error, keep the game's answer.
+                BackpackPlugin.Log("CanEnterPatch failed: " + e, BackpackPlugin.Logs.ERROR);
+            }
+        }
+
+        private enum Kind
+        {
+            None,   // not storage
+            Hard,   // backpacks, belts, uniforms: never inside storage
+            Pack,   // boxes and crates: inside storage only when empty
+            Soft,   // suits, armor, composter...: inside storage unless holding storage-like contents
+        }
+
+        private static Verdict Evaluate(Thing item, Slot destinationSlot)
+        {
+            DynamicThing moved = item as DynamicThing;
+            DynamicThing container = destinationSlot.Parent as DynamicThing;
+            if (moved == null || container == null)
+            {
+                return Verdict.Allow;
+            }
+
+            // The player's own body (worn or held items) is vanilla behavior.
+            if (container is Entity)
+            {
+                return Verdict.Allow;
+            }
+
+            if (StaticAttributes.IsAllowListed(moved.PrefabName))
+            {
+                return Verdict.Allow;
+            }
+
+            // Reserved belt slot of a backpack or jetpack: this is the whole point, belts are welcome.
+            if ((container is Backpack || container is Jetpack)
+                && destinationSlot.Type == Slot.Class.Belt
+                && moved.SlotType == Slot.Class.Belt)
+            {
+                return Verdict.Allow;
+            }
+
+            // Back slot of a suit: vanilla lets a backpack go there. Only refuse when the suit
+            // itself is stored inside another container (that would close a nesting loop).
+            if (container is SuitBase && destinationSlot.Type == Slot.Class.Back)
+            {
+                return (Classify(moved) != Kind.None && IsStored(container)) ? Verdict.Block : Verdict.Allow;
+            }
+
+            // Everything below only concerns free-form storage slots.
+            if (!IsStorageSlot(destinationSlot))
+            {
+                return Verdict.Allow;
+            }
+
+            switch (Classify(moved))
+            {
+                case Kind.Hard:
+                    return Verdict.Block;
+
+                case Kind.Pack:
+                    if (moved is InsulatedCanisterPackage)
+                    {
+                        return Verdict.Allow;
+                    }
+                    return (StaticAttributes.AllowEmptyBoxes && !moved.HasOccupiedSlot)
+                        ? Verdict.Allow
+                        : Verdict.BlockEmptyFirst;
+
+                case Kind.Soft:
+                    return HoldsStorageContents(moved) ? Verdict.BlockEmptyFirst : Verdict.Allow;
+
+                default:
+                    return Verdict.Allow;
+            }
+        }
+
+        /// <summary>A slot that can hold any kind of item (no specific-prefab restriction).</summary>
+        private static bool IsStorageSlot(Slot slot)
+        {
+            if (slot.SpecificTypePrefabHashes != null && slot.SpecificTypePrefabHashes.Length > 0)
+            {
+                return false;
+            }
+
+            switch (slot.Type)
+            {
+                case Slot.Class.None:
+                case Slot.Class.Back:
+                case Slot.Class.Belt:
+                case Slot.Class.Uniform:
+                case Slot.Class.Crate:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static Kind Classify(DynamicThing thing)
+        {
+            if (thing is Entity)
+            {
+                return Kind.None;
+            }
+
+            switch (thing.SlotType)
+            {
+                case Slot.Class.Back:
+                case Slot.Class.Belt:
+                case Slot.Class.Uniform:
+                    return Kind.Hard;
+                case Slot.Class.Crate:
+                    return Kind.Pack;
+            }
+
+            if (thing is CardboardBox || thing is Assets.Scripts.Objects.Container)
+            {
+                return Kind.Pack;
+            }
+
+            // Any other item with at least one free-form storage slot (suits with a back slot,
+            // body armor, portable composter, portal...).
+            for (int i = 0; i < thing.Slots.Count; i++)
+            {
+                if (IsStorageSlot(thing.Slots[i]))
+                {
+                    return Kind.Soft;
                 }
             }
 
+            return Kind.None;
         }
 
-        [HarmonyPatch(typeof(Assets.Scripts.Objects.Thing), "Awake")]
+        private static bool HoldsStorageContents(DynamicThing thing)
+        {
+            for (int i = 0; i < thing.Slots.Count; i++)
+            {
+                Slot slot = thing.Slots[i];
+                if (IsStorageSlot(slot) && slot.Get() != null)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>True when the thing sits inside another item (not on the player's body).</summary>
+        private static bool IsStored(DynamicThing thing)
+        {
+            Slot parentSlot = thing.ParentSlot;
+            if (parentSlot == null)
+            {
+                return false;
+            }
+            DynamicThing parent = parentSlot.Parent as DynamicThing;
+            return parent != null && !(parent is Entity);
+        }
+
+        // ------------------------------------------------------------------------------------
+        // Reserved belt slot
+        // ------------------------------------------------------------------------------------
+        [HarmonyPatch(typeof(Thing), "Awake")]
         [HarmonyPrefix]
-        private static void Awakepatch(Assets.Scripts.Objects.Thing __instance)
+        private static void ReserveBeltSlotPatch(Thing __instance)
         {
-            if (__instance is Backpack || __instance is Jetpack)
+            try
             {
-                SOGS.log("BackpackPatch :: Awakepatch --> " + __instance.ReferenceId + " cratete backpack ", SOGS.Logs.DEBUG);
-                if (StaticAttributes.beltPosition > 0 && StaticAttributes.beltPosition < 9)
+                // Backpack and Jetpack only: mining backpacks (class MiningBelt, Ore-only slots)
+                // intentionally get no belt slot.
+                if (!(__instance is Backpack || __instance is Jetpack))
                 {
-                    __instance.Slots[StaticAttributes.beltPosition - 1].StringKey = "Belt";
-                    __instance.Slots[StaticAttributes.beltPosition - 1].StringHash = Animator.StringToHash(__instance.Slots[StaticAttributes.beltPosition - 1].StringKey);
-                    __instance.Slots[StaticAttributes.beltPosition - 1].Type = Slot.Class.Belt;
+                    return;
                 }
-                else
+
+                int count = __instance.Slots.Count;
+                if (count == 0)
                 {
-                    __instance.Slots.Last().StringKey = "Belt";
-                    __instance.Slots.Last().StringHash = Animator.StringToHash(__instance.Slots.Last().StringKey);
-                    __instance.Slots.Last().Type = Slot.Class.Belt;
+                    return;
+                }
+
+                int position = StaticAttributes.BeltPosition;
+                int index = (position >= 1 && position <= count) ? position - 1 : count - 1;
+
+                Slot slot = __instance.Slots[index];
+                slot.StringKey = "Belt";
+                slot.StringHash = Animator.StringToHash(slot.StringKey);
+                slot.Type = Slot.Class.Belt;
+
+                if (BackpackPlugin.IsDebug)
+                {
+                    BackpackPlugin.Log("Reserved belt slot " + (index + 1) + "/" + count
+                        + " on " + __instance.PrefabName, BackpackPlugin.Logs.DEBUG);
                 }
             }
+            catch (Exception e)
+            {
+                BackpackPlugin.Log("ReserveBeltSlotPatch failed: " + e, BackpackPlugin.Logs.ERROR);
+            }
         }
-
     }
 }

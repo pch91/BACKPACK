@@ -3,57 +3,80 @@
   <PropertyGroup>
     <TargetFramework>netstandard2.1</TargetFramework>
     <RootNamespace>BACKPACK</RootNamespace>
+    <AssemblyName>BACKPACK</AssemblyName>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefaultItemExcludes>$(DefaultItemExcludes);dist/**</DefaultItemExcludes>
+    <NoWarn>$(NoWarn);MSB3277</NoWarn>
   </PropertyGroup>
 
-  <ItemGroup>
-    <Compile Remove="events\**" />
-    <EmbeddedResource Remove="events\**" />
-    <None Remove="events\**" />
-  </ItemGroup>
+  <PropertyGroup>
+    <!-- Stationeers install folder. Override with: dotnet build -p:GameDir="D:\...\Stationeers" -->
+    <GameDir Condition="'$(GameDir)' == ''">\\tsclient\D\SteamLibrary\steamapps\common\Stationeers</GameDir>
+    <!--
+      Optional mods folder. If set, the build installs the mod there:
+      dotnet build -p:ModsDir="C:\Users\you\Documents\My Games\Stationeers\mods"
+      We never copy to BepInEx\plugins: StationeersLaunchPad already loads the mod from the mods folder,
+      and a DLL in both places would load the mod twice.
+    -->
+    <ModsDir Condition="'$(ModsDir)' == ''"></ModsDir>
+  </PropertyGroup>
 
   <ItemGroup>
     <Reference Include="Assembly-CSharp">
-      <HintPath>S:\SteamLibrary\steamapps\common\Stationeers\rocketstation_Data\Managed\Assembly-CSharp.dll</HintPath>
+      <HintPath>$(GameDir)\rocketstation_Data\Managed\Assembly-CSharp.dll</HintPath>
+      <Private>False</Private>
     </Reference>
     <Reference Include="BepInEx">
-      <HintPath>S:\SteamLibrary\steamapps\common\Stationeers\BepInEx\core\BepInEx.dll</HintPath>
+      <HintPath>$(GameDir)\BepInEx\core\BepInEx.dll</HintPath>
+      <Private>False</Private>
     </Reference>
     <Reference Include="BepInEx.Harmony">
-      <HintPath>S:\SteamLibrary\steamapps\common\Stationeers\BepInEx\core\BepInEx.Harmony.dll</HintPath>
+      <HintPath>$(GameDir)\BepInEx\core\BepInEx.Harmony.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(GameDir)\BepInEx\core\0Harmony.dll</HintPath>
+      <Private>False</Private>
     </Reference>
     <Reference Include="UnityEngine">
-      <HintPath>S:\SteamLibrary\steamapps\common\Stationeers\rocketstation_Data\Managed\UnityEngine.dll</HintPath>
+      <HintPath>$(GameDir)\rocketstation_Data\Managed\UnityEngine.dll</HintPath>
+      <Private>False</Private>
     </Reference>
     <Reference Include="UnityEngine.CoreModule">
-      <HintPath>S:\SteamLibrary\steamapps\common\Stationeers\rocketstation_Data\Managed\UnityEngine.CoreModule.dll</HintPath>
+      <HintPath>$(GameDir)\rocketstation_Data\Managed\UnityEngine.CoreModule.dll</HintPath>
+      <Private>False</Private>
     </Reference>
     <Reference Include="UnityEngine.PhysicsModule">
-      <HintPath>S:\SteamLibrary\steamapps\common\Stationeers\rocketstation_Data\Managed\UnityEngine.PhysicsModule.dll</HintPath>
+      <HintPath>$(GameDir)\rocketstation_Data\Managed\UnityEngine.PhysicsModule.dll</HintPath>
+      <Private>False</Private>
     </Reference>
     <Reference Include="UnityEngine.AnimationModule">
-      <HintPath>S:\SteamLibrary\steamapps\common\Stationeers\rocketstation_Data\Managed\UnityEngine.AnimationModule.dll</HintPath>
-    </Reference>
-
-
-    <Reference Include="0Harmony">
-      <HintPath>S:\SteamLibrary\steamapps\common\Stationeers\BepInEx\core\0Harmony.dll</HintPath>
+      <HintPath>$(GameDir)\rocketstation_Data\Managed\UnityEngine.AnimationModule.dll</HintPath>
+      <Private>False</Private>
     </Reference>
   </ItemGroup>
 
-  <Target Name="PostBuild" AfterTargets="PostBuildEvent">
-    <Exec Command="xcopy /Y /F &quot;$(TargetPath)&quot; &quot;S:\SteamLibrary\steamapps\common\Stationeers\BepInEx\plugins&quot;" />
+  <ItemGroup>
+    <ModAboutFiles Include="About\**\*" />
+  </ItemGroup>
+
+  <!-- Builds the StationeersLaunchPad layout: dist\BACKPACK\About\About.xml + dist\BACKPACK\BACKPACK.dll -->
+  <Target Name="PackageMod" AfterTargets="Build">
+    <PropertyGroup>
+      <PackageDir>$(MSBuildProjectDirectory)\dist\BACKPACK</PackageDir>
+    </PropertyGroup>
+    <RemoveDir Directories="$(PackageDir)" />
+    <MakeDir Directories="$(PackageDir)\About" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(PackageDir)" />
+    <Copy SourceFiles="@(ModAboutFiles)" DestinationFiles="@(ModAboutFiles->'$(PackageDir)\About\%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Message Importance="high" Text="Mod packaged in $(PackageDir)" />
+
+    <ItemGroup Condition="'$(ModsDir)' != ''">
+      <PackagedFiles Include="$(PackageDir)\**\*" />
+    </ItemGroup>
+    <Copy Condition="'$(ModsDir)' != ''" SourceFiles="@(PackagedFiles)" DestinationFiles="@(PackagedFiles->'$(ModsDir)\BACKPACK\%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Message Condition="'$(ModsDir)' != ''" Importance="high" Text="Mod installed in $(ModsDir)\BACKPACK" />
   </Target>
-
-  <PropertyGroup>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-  </PropertyGroup>
-
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|AnyCPU'">
-    <LangVersion>preview</LangVersion>
-  </PropertyGroup>
-
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|AnyCPU'">
-    <LangVersion>preview</LangVersion>
-  </PropertyGroup>
 
 </Project>

@@ -1,89 +1,149 @@
 ﻿using BepInEx;
 using BepInEx.Configuration;
+using BepInEx.Logging;
 using HarmonyLib;
 using BACKPACK.patch;
 using System;
-using System.Collections.Generic;
-using System.Linq;
 using UnityEngine;
 
 namespace BACKPACK
 {
-    [BepInPlugin("SOGS", "BACKPACK", "0.0.0.1")]
-    public class SOGS : BaseUnityPlugin
+    [BepInPlugin(PluginInfo.Guid, PluginInfo.Name, PluginInfo.Version)]
+    public class BackpackPlugin : BaseUnityPlugin
     {
-        public static SOGS Instance;
+        public static BackpackPlugin Instance;
 
-        private static string loglevel = "INFO";
+        private static ManualLogSource source;
+        private static Logs currentLevel = Logs.INFO;
 
+        // The higher the value, the more detailed. A message is written if level <= the configured level.
         public enum Logs
         {
-            DEBUG = 1,
-            ERROR = 2,
-            INFO = 0,
+            ERROR = 0,
+            INFO = 1,
+            DEBUG = 2,
         }
 
-        public static void log(string line, Logs level)
-        {
-            //Debug.Log((int)Enum.Parse(typeof(Logs), loglevel));
+        public static ConfigEntry<bool> ModEnabled;
+        public static ConfigEntry<bool> BackpackSystemEnabled;
+        public static ConfigEntry<string> LogLevelConfig;
+        public static ConfigEntry<int> BeltSlotPosition;
+        public static ConfigEntry<bool> AllowEmptyBoxesConfig;
+        public static ConfigEntry<string> AllowListConfig;
+        public static ConfigEntry<bool> AuditLogEnabled;
 
-            if ((int)Enum.Parse(typeof(Logs), loglevel) - (int)level >= 0)
+        /// <summary>True when debug logging is on. Check it before building expensive debug strings.</summary>
+        public static bool IsDebug
+        {
+            get { return currentLevel >= Logs.DEBUG; }
+        }
+
+        public static void Log(string line, Logs level = Logs.INFO)
+        {
+            if ((int)level > (int)currentLevel)
             {
-                Debug.Log("[" + level + "    :   SOGS] " + line);
+                return;
+            }
+
+            if (source == null)
+            {
+                Debug.Log("[BACKPACK] " + line);
+                return;
+            }
+
+            switch (level)
+            {
+                case Logs.ERROR:
+                    source.LogError(line);
+                    break;
+                case Logs.DEBUG:
+                    source.LogDebug(line);
+                    break;
+                default:
+                    source.LogInfo(line);
+                    break;
             }
         }
-
-
-        public static Dictionary<string, object> fmainconfig = new Dictionary<string, object>();
-        public static Dictionary<string, object> fconfigEvents = new Dictionary<string, object>();
-        private Dictionary<string, object> mainconfigs = new Dictionary<string, object>();
-
 
         private void Awake()
         {
             try
             {
-                log("Start - SOGS", Logs.INFO);
                 Instance = this;
-                //Harmony.DEBUG = true;
-                Handleconfig();
-                if (bool.Parse(StaticAttributes.configs["EnabledMod"].ToString()))
-                {
-                    var harmony = new Harmony("net.pch91.stationeers.SOGS.patch");
-                    if (bool.Parse(StaticAttributes.configs["EnabledBP"].ToString()))
-                    {
-                        log("Load - Backpack System", Logs.INFO);
+                source = Logger;
 
-                        harmony.PatchAll(typeof(BackpackPatch));
-                    }
+                LoadConfiguration();
+                Log("Starting " + PluginInfo.Name + " " + PluginInfo.Version, Logs.INFO);
+
+                // Read-only audit of storage-capable prefabs. Does not change gameplay.
+                if (AuditLogEnabled.Value)
+                {
+                    AuditLog.Register();
                 }
-                log("Finish patch", Logs.INFO);
+
+                if (!ModEnabled.Value)
+                {
+                    Log("Mod is disabled in configuration", Logs.INFO);
+                    return;
+                }
+
+                var harmony = new Harmony(PluginInfo.Guid);
+                if (BackpackSystemEnabled.Value)
+                {
+                    Log("Loading backpack system", Logs.INFO);
+                    harmony.PatchAll(typeof(BackpackPatch));
+                }
+
+                Log("Patches applied", Logs.INFO);
             }
             catch (Exception e)
             {
-                Debug.LogException(e);
+                Logger.LogError("Failed to load " + PluginInfo.Name + ": " + e);
             }
         }
 
-        private void Handleconfig()
-        { 
-            mainconfigs.Add("LogEnabled", Config.Bind("0 - General configuration", "Log Level", "info", "Enable or disable logs. values can be debug , info or error"));
-            mainconfigs.Add("EnabledMod", Config.Bind("0 - General configuration", "Eneble mod", true, "Enable or disable mod. values can be false or true"));
-            mainconfigs.Add("EnabledBP", Config.Bind("0 - General configuration", "Eneble Backpack System", true, "Enable or disable part of mod. values can be false or true"));
-
-            fconfigEvents.Add("beltPossitionBP", Config.Bind("3 - Backpack configuration", "Belt Slot Possition", 0, "The position where the belt can be placed needs to change if you modify the start game or use mods that modify it so that the belts are generated. values from 1 to 10 \n 0 defines the last slot"));
-
-            loglevel = (mainconfigs["LogEnabled"] as ConfigEntry<string>).Value.ToUpper();
-
-            StaticConfig();
-        }
-
-        private void StaticConfig()
+        private void LoadConfiguration()
         {
-            StaticAttributes.configs.Add("EnabledMod", (mainconfigs["EnabledMod"] as ConfigEntry<bool>).Value);
-            StaticAttributes.configs.Add("EnabledBP", (mainconfigs["EnabledBP"] as ConfigEntry<bool>).Value);
+            LogLevelConfig = Config.Bind("0 - General", "Log Level", "INFO",
+                "ERROR, INFO or DEBUG.");
+            ModEnabled = Config.Bind("0 - General", "Enable Mod", true,
+                "Turns the whole mod on or off.");
+            AuditLogEnabled = Config.Bind("0 - General", "Audit Log", false,
+                "When true, writes one line per storage-capable prefab to the BepInEx log once prefabs load, " +
+                "plus a summary. Does not change gameplay. Use it to find storage that is not covered by the rules.");
+            BackpackSystemEnabled = Config.Bind("0 - General", "Enable Backpack System", true,
+                "Turns the storage-inside-storage restrictions and the reserved belt slot on or off.");
 
-            StaticAttributes.beltPosition = (fconfigEvents["beltPossitionBP"] as ConfigEntry<int>).Value;
+            BeltSlotPosition = Config.Bind("1 - Backpack", "Belt Slot Position", 0,
+                "Which backpack/jetpack slot is reserved for a belt (1 = first slot). " +
+                "0 = the last slot. If the number is larger than the slot count, the last slot is used. " +
+                "Only change this if you modify the starting gear or use mods that change it, " +
+                "so that spawned belts land in the right slot.");
+
+            AllowEmptyBoxesConfig = Config.Bind("2 - Storage rules", "Allow Empty Boxes And Crates", true,
+                "Empty cardboard boxes and crates can be stored inside backpacks, belts and uniforms. " +
+                "Boxes and crates with contents are always refused. Backpacks, belts and uniforms never go inside storage.");
+            AllowListConfig = Config.Bind("2 - Storage rules", "Allow List", "",
+                "Comma-separated PrefabNames that are always allowed inside storage (compatibility escape hatch), " +
+                "for example: ItemCableCoil,DynamicGasCanisterEmpty");
+
+            Logs parsed;
+            if (!Enum.TryParse(LogLevelConfig.Value.Trim().ToUpperInvariant(), out parsed))
+            {
+                parsed = Logs.INFO;
+            }
+            currentLevel = parsed;
+
+            StaticAttributes.BeltPosition = BeltSlotPosition.Value;
+            StaticAttributes.AllowEmptyBoxes = AllowEmptyBoxesConfig.Value;
+            StaticAttributes.SetAllowList(AllowListConfig.Value);
         }
+    }
+
+    internal static class PluginInfo
+    {
+        public const string Guid = "net.pch91.stationeers.backpack";
+        public const string Name = "BACKPACK";
+        public const string Version = "0.1.0";
     }
 }

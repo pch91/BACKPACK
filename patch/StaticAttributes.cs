@@ -5,26 +5,34 @@ namespace BACKPACK.patch
 {
     public static class StaticAttributes
     {
-        public static Dictionary<string, object> configs = new Dictionary<string, object>();
+        /// <summary>Configured belt slot (1-based). 0 means the last slot.</summary>
+        public static int BeltPosition;
 
-        public static Dictionary<string, object> Baterryconfigs = new Dictionary<string, object>();
+        /// <summary>Empty boxes and crates may be stored inside other storage.</summary>
+        public static bool AllowEmptyBoxes = true;
 
-        public static Dictionary<string, object> Combustonconfigs = new Dictionary<string, object>();
+        private static HashSet<string> allowList = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        public static Dictionary<string, object> Thermalconfigs = new Dictionary<string, object>();
+        public static void SetAllowList(string csv)
+        {
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (!string.IsNullOrEmpty(csv))
+            {
+                foreach (string part in csv.Split(','))
+                {
+                    string name = part.Trim();
+                    if (name.Length > 0)
+                    {
+                        set.Add(name);
+                    }
+                }
+            }
+            allowList = set;
+        }
 
-        public static Dictionary<string, float> mineConfigsFloat = new Dictionary<string, float>();
-
-        public static Dictionary<string, string> mineOreReagentIdDic = new Dictionary<string, string>();
-
-        public static string[] mineOreReagentId;
-
-        public static byte CentrifugeDirtyOreMetod;
-
-        public static int beltPosition;
-
-
-        public static String incMetName { get; set; }
-        public static String confcinc { get; set; }
+        public static bool IsAllowListed(string prefabName)
+        {
+            return prefabName != null && allowList.Count > 0 && allowList.Contains(prefabName);
+        }
     }
 }
