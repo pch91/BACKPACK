@@ -13,6 +13,12 @@ namespace BACKPACK
     {
         public static BackpackPlugin Instance;
 
+        // Disposable boxes that no fabricator recipe, trade or game code creates (only start kits).
+        private const string DefaultPacks =
+            "ItemCerealBarBag,ItemCerealBarBox,ItemMiningPackage,ItemPortablesPackage," +
+            "ItemResidentialPackage,ItemWaterBottleBag,ItemWaterBottlePackage," +
+            "ItemInsulatedCanisterPackage,ItemEmergencySuppliesBox";
+
         private static ManualLogSource source;
         private static Logs currentLevel = Logs.INFO;
 
@@ -29,6 +35,8 @@ namespace BACKPACK
         public static ConfigEntry<string> LogLevelConfig;
         public static ConfigEntry<int> BeltSlotPosition;
         public static ConfigEntry<bool> AllowEmptyBoxesConfig;
+        public static ConfigEntry<bool> AllowPacksConfig;
+        public static ConfigEntry<string> PackListConfig;
         public static ConfigEntry<string> AllowListConfig;
         public static ConfigEntry<bool> AuditLogEnabled;
 
@@ -122,7 +130,16 @@ namespace BACKPACK
 
             AllowEmptyBoxesConfig = Config.Bind("2 - Storage rules", "Allow Empty Boxes And Crates", true,
                 "Empty cardboard boxes and crates can be stored inside backpacks, belts and uniforms. " +
-                "Boxes and crates with contents are always refused. Backpacks, belts and uniforms never go inside storage.");
+                "Boxes and crates with contents are refused (packs are the exception, see 'Allow Packs'). " +
+                "Backpacks, belts and uniforms never go inside storage.");
+            AllowPacksConfig = Config.Bind("2 - Storage rules", "Allow Packs", true,
+                "Packs (the 'Pack List') can be put inside backpacks, belts, uniforms, boxes and crates even with contents. " +
+                "Packs are disposable boxes that nothing in the game can manufacture and that vanish when unpacked, " +
+                "so they cannot be used to build infinite storage.");
+            PackListConfig = Config.Bind("2 - Storage rules", "Pack List", DefaultPacks,
+                "Comma-separated PrefabNames of packs: disposable boxes with no recipe, trader or code that creates them " +
+                "(verified in game 0.2.6429, see docs/audit/pack-producibility.md). " +
+                "Remove a name here if a mod adds a recipe or trade for it.");
             AllowListConfig = Config.Bind("2 - Storage rules", "Allow List", "",
                 "Comma-separated PrefabNames that are always allowed inside storage (compatibility escape hatch), " +
                 "for example: ItemCableCoil,DynamicGasCanisterEmpty");
@@ -136,6 +153,8 @@ namespace BACKPACK
 
             StaticAttributes.BeltPosition = BeltSlotPosition.Value;
             StaticAttributes.AllowEmptyBoxes = AllowEmptyBoxesConfig.Value;
+            StaticAttributes.AllowPacks = AllowPacksConfig.Value;
+            StaticAttributes.SetPackList(PackListConfig.Value);
             StaticAttributes.SetAllowList(AllowListConfig.Value);
         }
     }
@@ -144,6 +163,6 @@ namespace BACKPACK
     {
         public const string Guid = "net.pch91.stationeers.backpack";
         public const string Name = "BACKPACK";
-        public const string Version = "0.1.0";
+        public const string Version = "0.2.1";
     }
 }

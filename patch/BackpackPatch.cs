@@ -12,9 +12,14 @@ namespace BACKPACK.patch
 {
     /// <summary>
     /// Rules:
+    ///  0. Crates are chests: they hold anything (boxes, packs, backpacks, belts, uniforms), and a crate
+    ///     slot (lander, rover, crate mount) holds a crate even when full. The rules below do not apply to them.
     ///  1. Storage cannot be placed inside other storage (no infinite inventory):
     ///       - "hard" storage (backpacks, belts, uniforms) never goes inside storage;
-    ///       - boxes and crates may go inside storage only when empty;
+    ///       - boxes and crates (CardboardBox, CardboardBoxLarge, crates: all manufacturable) may go
+    ///         inside storage only when empty;
+    ///       - packs (disposable start-kit boxes nothing can manufacture, they vanish when unpacked)
+    ///         may go inside any storage, with contents (docs/audit/pack-producibility.md);
     ///       - other items with free-form slots (suits, body armor, composter, portal...)
     ///         may go inside storage unless they currently hold storage-like contents.
     ///  2. Backpacks and jetpacks get one slot reserved for a belt, so the player can carry
@@ -127,6 +132,40 @@ namespace BACKPACK.patch
             BlockEmptyFirst,
         }
 
+        /// <summary>
+        /// Vanilla refuses any box inside any box (CardboardBox.CanEnterCarboardBox, "CantNestBoxes") before
+        /// Thing.CanEnter runs. Lift that refusal for packs: they cannot be manufactured and vanish when unpacked.
+        /// </summary>
+        [HarmonyPatch(typeof(CardboardBox), "CanEnterCarboardBox")]
+        [HarmonyPostfix]
+        private static void CanEnterBoxPatch(CardboardBox __instance, Slot destinationSlot, ref CanEnterResult __result)
+        {
+            try
+            {
+                if (__result.Result || destinationSlot == null)
+                {
+                    return;
+                }
+
+                if (IsPack(__instance) && IsStorageSlot(destinationSlot))
+                {
+                    __result = CanEnterResult.Succeed;
+                }
+            }
+            catch (Exception e)
+            {
+                BackpackPlugin.Log("CanEnterBoxPatch failed: " + e, BackpackPlugin.Logs.ERROR);
+            }
+        }
+
+        /// <summary>A pack: disposable box that nothing can manufacture, so it may go inside any storage.</summary>
+        private static bool IsPack(Thing item)
+        {
+            return StaticAttributes.AllowPacks
+                && item is CardboardBox
+                && StaticAttributes.IsPack(item.PrefabName);
+        }
+
         [HarmonyPatch(typeof(Thing), "CanEnter")]
         [HarmonyPostfix]
         private static void CanEnterPatch(Thing __instance, Slot destinationSlot, ref CanEnterResult __result)
@@ -190,6 +229,20 @@ namespace BACKPACK.patch
                 return Verdict.Allow;
             }
 
+            // A crate is a chest: a big open space, like a wardrobe. Anything may go inside it: boxes and
+            // packs with contents, backpacks, belts, uniforms. Another crate is the one exception, so a
+            // crate cannot be chained inside a crate (it keeps the empty-only rule below).
+            if (container is Assets.Scripts.Objects.Container && !(moved is Assets.Scripts.Objects.Container))
+            {
+                return Verdict.Allow;
+            }
+
+            // Crate slots (landers, rovers, crate mounts) exist to hold crates: a full crate belongs there.
+            if (destinationSlot.Type == Slot.Class.Crate)
+            {
+                return Verdict.Allow;
+            }
+
             // Reserved belt slot of a backpack or jetpack: this is the whole point, belts are welcome.
             if ((container is Backpack || container is Jetpack)
                 && destinationSlot.Type == Slot.Class.Belt
@@ -217,7 +270,7 @@ namespace BACKPACK.patch
                     return Verdict.Block;
 
                 case Kind.Pack:
-                    if (moved is InsulatedCanisterPackage)
+                    if (moved is InsulatedCanisterPackage || IsPack(moved))
                     {
                         return Verdict.Allow;
                     }

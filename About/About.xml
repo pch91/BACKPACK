@@ -3,10 +3,10 @@
   <Name>BACKPACK</Name>
   <ModID>net.pch91.stationeers.backpack</ModID>
   <Author>pch91</Author>
-  <Version>0.1.0</Version>
+  <Version>0.2.1</Version>
   <Description>Ends the infinite inventory exploit: backpacks, belts, uniforms and boxes can no longer be stored inside other storage. Every backpack and jetpack reserves one slot for a belt, so you can still carry one belt on your body and one inside your pack.</Description>
-  <ChangeLog>v0.1.0: English messages, fixed log levels, safer patches, StationeersLaunchPad packaging.</ChangeLog>
-  <WorkshopHandle>0</WorkshopHandle>
+  <ChangeLog>v0.2.1: crates are chests, so they now hold anything (boxes and packs with contents, backpacks, belts, uniforms), and lander, rover and crate-mount slots accept a full crate. v0.2.0: packs (disposable start-kit boxes that nothing can manufacture) can go inside backpacks, belts, uniforms and boxes even with contents; cardboard boxes and large boxes keep the empty-only rule. v0.1.0: English messages, fixed log levels, safer patches, StationeersLaunchPad packaging.</ChangeLog>
+  <WorkshopHandle>3370790470</WorkshopHandle>
   <Tags>
     <Tag>Gameplay</Tag>
   </Tags>
