@@ -42,7 +42,6 @@ Edit it in the LaunchPad config panel, or in `BepInEx\config\net.pch91.stationee
 | `Allow Packs` | true | Packs in the `Pack List` may go inside any storage, even with contents. |
 | `Pack List` | the 9 start-kit packs | Comma-separated PrefabNames of disposable boxes that nothing can manufacture. Remove a name if a mod adds a recipe or trade for it. |
 | `Allow List` | (empty) | Comma-separated PrefabNames always allowed inside storage, for compatibility. |
-| `Audit Log` | false | Logs every storage-capable prefab on load. No gameplay effect. |
 
 > Upgrading from 0.0.0.1: the config file name and option names changed, so old settings are ignored.
 
